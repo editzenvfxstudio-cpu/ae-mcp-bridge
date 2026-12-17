@@ -211,6 +211,7 @@ function AEMCP_resolveProperty(layer, propertyPath) {
     var aliasMap = {
         "Transform": "ADBE Transform Group",
         "Effects": "ADBE Effect Parade",
+        "Layer Styles": "ADBE Layer Styles",
         "Text": "ADBE Text Properties",
         "Source Text": "ADBE Text Document",
         "Masks": "ADBE Mask Parade",
@@ -231,12 +232,14 @@ function AEMCP_resolveProperty(layer, propertyPath) {
         if (!seg) { continue; }
         var found = null;
 
+        // Direct property() lookup by name or matchName
         try {
             found = cur.property(seg);
         } catch (e1) {
             found = null;
         }
 
+        // Alias lookup
         if (!found && aliasMap[seg]) {
             try {
                 found = cur.property(aliasMap[seg]);
@@ -245,6 +248,7 @@ function AEMCP_resolveProperty(layer, propertyPath) {
             }
         }
 
+        // Case-insensitive scan across children
         if (!found && cur.numProperties !== undefined) {
             var segLower = seg.toLowerCase();
             for (j = 1; j <= cur.numProperties; j++) {
@@ -314,6 +318,10 @@ function AEMCP_inspectProperty(prop, depth, maxDepth, includeKeyframes) {
 
     return info;
 }
+
+// ============================================================================
+// Tool Handlers
+// ============================================================================
 
 function AEMCP_get_project_overview(args) {
     var proj = app.project;
@@ -836,6 +844,7 @@ function AEMCP_buildEaseArray(prop, easeSpec) {
             prop.propertyValueType === PropertyValueType.TwoD_SPATIAL ||
             prop.propertyValueType === PropertyValueType.ThreeD ||
             prop.propertyValueType === PropertyValueType.ThreeD_SPATIAL) {
+            // Spatial properties (Position, Anchor Point) take a 1-element KeyframeEase array
             if (prop.propertyValueType === PropertyValueType.TwoD_SPATIAL ||
                 prop.propertyValueType === PropertyValueType.ThreeD_SPATIAL) {
                 count = 1;
@@ -978,6 +987,102 @@ function AEMCP_apply_and_configure_effect(args) {
     };
 }
 
+function AEMCP_apply_layer_style(args) {
+    var comp = AEMCP_resolveComp(args.compId);
+    var layer = AEMCP_resolveLayer(comp, args.layerIndex, args.layerName);
+    var ls = layer.property("ADBE Layer Styles");
+    if (!ls) {
+        throw new Error("Layer '" + layer.name + "' does not support Layer Styles.");
+    }
+
+    var rawStyle = String(args.style || "");
+    var key = rawStyle.toLowerCase().replace(/[\s_-]+/g, "");
+    var styleMap = {
+        "dropshadow": { menu: "Drop Shadow", match: "dropShadow/enabled" },
+        "innershadow": { menu: "Inner Shadow", match: "innerShadow/enabled" },
+        "outerglow": { menu: "Outer Glow", match: "outerGlow/enabled" },
+        "innerglow": { menu: "Inner Glow", match: "innerGlow/enabled" },
+        "bevelandemboss": { menu: "Bevel and Emboss", match: "bevelEmboss/enabled" },
+        "bevelemboss": { menu: "Bevel and Emboss", match: "bevelEmboss/enabled" },
+        "bevel": { menu: "Bevel and Emboss", match: "bevelEmboss/enabled" },
+        "satin": { menu: "Satin", match: "chromeFX/enabled" },
+        "coloroverlay": { menu: "Color Overlay", match: "solidFill/enabled" },
+        "gradientoverlay": { menu: "Gradient Overlay", match: "gradientFill/enabled" },
+        "stroke": { menu: "Stroke", match: "frameFX/enabled" }
+    };
+
+    var spec = styleMap[key];
+    if (!spec) {
+        throw new Error("Unknown Layer Style '" + rawStyle + "'. Supported: Drop Shadow, Inner Shadow, Outer Glow, Inner Glow, Bevel and Emboss, Satin, Color Overlay, Gradient Overlay, Stroke.");
+    }
+
+    var styleGroup = ls.property(spec.match);
+    if (!styleGroup) {
+        throw new Error("Layer Style group '" + spec.match + "' not found on '" + layer.name + "'.");
+    }
+
+    // Activate via menu command on the single selected layer if not already enabled
+    if (!styleGroup.enabled) {
+        var prevSelected = [];
+        var i;
+        for (i = 1; i <= comp.numLayers; i++) {
+            if (comp.layer(i).selected) {
+                prevSelected.push(i);
+                comp.layer(i).selected = false;
+            }
+        }
+        layer.selected = true;
+        comp.openInViewer();
+
+        var cmdId = app.findMenuCommandId(spec.menu);
+        if (!cmdId) {
+            for (i = 0; i < prevSelected.length; i++) {
+                comp.layer(prevSelected[i]).selected = true;
+            }
+            throw new Error("Menu command not found for Layer Style '" + spec.menu + "'.");
+        }
+        app.executeCommand(cmdId);
+
+        layer.selected = false;
+        for (i = 0; i < prevSelected.length; i++) {
+            comp.layer(prevSelected[i]).selected = true;
+        }
+        styleGroup = ls.property(spec.match);
+    }
+
+    if (args.enabled !== undefined && styleGroup.canSetEnabled) {
+        styleGroup.enabled = Boolean(args.enabled);
+    }
+
+    var setParams = [];
+    if (args.params && typeof args.params === "object") {
+        var k;
+        for (k in args.params) {
+            if (args.params.hasOwnProperty(k)) {
+                var p = AEMCP_resolveProperty(styleGroup, k);
+                var val = args.params[k];
+                if (p.propertyValueType === PropertyValueType.COLOR && AEMCP_isArray(val)) {
+                    val = AEMCP_normalizeColor(val);
+                }
+                p.setValue(val);
+                setParams.push({ name: p.name, matchName: p.matchName, value: AEMCP_safeValue(p.value) });
+            }
+        }
+    }
+
+    return {
+        ok: true,
+        layerIndex: layer.index,
+        layerName: layer.name,
+        layerStyle: {
+            name: styleGroup.name,
+            matchName: styleGroup.matchName,
+            enabled: Boolean(styleGroup.enabled),
+            configuredParams: setParams
+        }
+    };
+}
+
 function AEMCP_list_available_effects(args) {
     var keyword = args && args.keyword ? String(args.keyword).toLowerCase() : "";
     var category = args && args.category ? String(args.category).toLowerCase() : "";
@@ -1021,34 +1126,33 @@ function AEMCP_capture_comp_frame(args) {
         ? Number(args.timeInSeconds)
         : comp.time;
 
-    var outDir = new Folder("/tmp/ae-mcp-frames");
-    if (!outDir.exists) {
-        outDir.create();
+    var outPath;
+    if (args && args.outputPath) {
+        outPath = String(args.outputPath);
+    } else {
+        // Use /private/tmp (never /tmp symlink or macOS-restricted TemporaryItems) so Folder.create() & Node readFile both succeed
+        var outDir = new Folder("/private/tmp/ae-mcp-frames");
+        if (!outDir.exists && !outDir.create()) {
+            throw new Error("Failed to create temp frame directory: " + outDir.fsName);
+        }
+        outPath = outDir.fsName + "/frame_" + comp.id + "_" + (new Date().getTime()) + ".png";
     }
 
-    var outPath = (args && args.outputPath)
-        ? String(args.outputPath)
-        : ("/tmp/ae-mcp-frames/frame_" + comp.id + "_" + (new Date().getTime()) + ".png");
-
     var outFile = new File(outPath);
+    if (outFile.parent && !outFile.parent.exists && !outFile.parent.create()) {
+        throw new Error("Output parent directory does not exist and could not be created: " + outFile.parent.fsName);
+    }
     if (outFile.exists) {
         outFile.remove();
     }
 
     comp.saveFrameToPng(t, outFile);
 
-    var waited = 0;
-    while ((!outFile.exists || outFile.length === 0) && waited < 10000) {
-        $.sleep(100);
-        waited += 100;
-    }
-
-    if (!outFile.exists || outFile.length === 0) {
-        throw new Error("Timed out waiting for saveFrameToPng output at: " + outPath);
-    }
-
+    // saveFrameToPng flushes asynchronously on AE's main UI/render thread after ExtendScript returns.
+    // Do NOT block ExtendScript with $.sleep(); the Node MCP server polls the file to completion.
     return {
         ok: true,
+        queued: true,
         compId: comp.id,
         compName: comp.name,
         width: comp.width,
@@ -1087,6 +1191,10 @@ function AEMCP_queue_render(args) {
     };
 }
 
+// ============================================================================
+// Main Dispatcher
+// ============================================================================
+
 function AEMCP_dispatch(payloadJson) {
     var payload;
     try {
@@ -1101,6 +1209,7 @@ function AEMCP_dispatch(payloadJson) {
     var fnName = payload.fn || "";
     var args = payload.args || {};
 
+    // Read-only operations do not need an Undo Group
     var readOnly = {
         "get_project_overview": true,
         "get_comp_hierarchy": true,
@@ -1141,6 +1250,7 @@ function AEMCP_dispatch(payloadJson) {
         "set_property_or_keyframes": AEMCP_set_property_or_keyframes,
         "set_expression": AEMCP_set_expression,
         "apply_and_configure_effect": AEMCP_apply_and_configure_effect,
+        "apply_layer_style": AEMCP_apply_layer_style,
         "list_available_effects": AEMCP_list_available_effects,
         "capture_comp_frame": AEMCP_capture_comp_frame,
         "queue_render": AEMCP_queue_render
