@@ -2,12 +2,14 @@
 (function () {
   "use strict";
 
+  var fs = require("fs");
   var http = require("http");
   var path = require("path");
 
   var HOST = "127.0.0.1";
   var PORT = parseInt(process.env.AE_MCP_PORT || "7788", 10);
   var MAX_LOGS = 25;
+  var lastHostMtimeMs = 0;
 
   var csInterface = new CSInterface();
   var server = null;
@@ -80,14 +82,24 @@
 
   function ensureHostLoaded(forceReload) {
     var jsxPath = getHostJsxPath();
+    var mtimeMs = 0;
+    try {
+      mtimeMs = fs.statSync(jsxPath).mtimeMs;
+    } catch (e) {
+      mtimeMs = 0;
+    }
+    var shouldReload = Boolean(forceReload || (mtimeMs && mtimeMs !== lastHostMtimeMs));
     var escapedPath = JSON.stringify(jsxPath);
-    var checkScript = forceReload
+    var checkScript = shouldReload
       ? "$.evalFile(" + escapedPath + "); typeof AEMCP_dispatch;"
       : "(typeof AEMCP_dispatch === 'function') ? 'function' : ($.evalFile(" + escapedPath + "), typeof AEMCP_dispatch);";
 
     return evalScriptAsync(checkScript).then(function (res) {
       if (res !== "function") {
         throw new Error("Failed to load host.jsx: " + res);
+      }
+      if (mtimeMs) {
+        lastHostMtimeMs = mtimeMs;
       }
       return true;
     });
