@@ -21,6 +21,23 @@ export function registerEffectTools(server: McpServer) {
   );
 
   server.tool(
+    "apply_layer_style",
+    "Apply and configure a native Adobe After Effects Layer Style ('Bevel and Emboss', 'Stroke', 'Drop Shadow', 'Inner Shadow', 'Outer Glow', 'Inner Glow', 'Color Overlay', 'Gradient Overlay', 'Satin') on any layer.",
+    {
+      compId: z.number().int().positive().optional().describe("Composition ID. Defaults to active comp."),
+      layerIndex: z.number().int().positive().optional().describe("1-based layer index."),
+      layerName: z.string().optional().describe("Exact layer name (used if layerIndex is omitted)."),
+      style: z.string().describe("Layer Style name: 'Bevel and Emboss', 'Stroke', 'Drop Shadow', 'Inner Shadow', 'Outer Glow', 'Inner Glow', 'Color Overlay', 'Gradient Overlay', or 'Satin'."),
+      params: z.record(z.unknown()).optional().describe("Object mapping Layer Style parameter names or matchNames (e.g. 'Depth', 'Size', 'Color', 'Highlight Color', 'Opacity', 'Distance') to values."),
+      enabled: z.boolean().optional().describe("Enable or disable the Layer Style (default true).")
+    },
+    async (args) => {
+      const res = await executeInAE({ fn: "apply_layer_style", args });
+      return formatToolResult(res);
+    }
+  );
+
+  server.tool(
     "list_available_effects",
     "Query app.effects installed in After Effects (with optional keyword/category filter) so you always use valid effect matchName strings.",
     {
