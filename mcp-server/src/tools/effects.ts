@@ -38,6 +38,27 @@ export function registerEffectTools(server: McpServer) {
   );
 
   server.tool(
+    "clean_cutout_edges",
+    "Remove studio background color fringes and edge halos from a PNG cutout layer using Remove Color Matting + Simple Choker + optional Drop Shadow.",
+    {
+      compId: z.number().int().positive().optional().describe("Composition ID. Defaults to active comp."),
+      layerIndex: z.number().int().positive().optional().describe("1-based layer index."),
+      layerName: z.string().optional().describe("Exact layer name (used if layerIndex is omitted)."),
+      bgColor: z.union([z.array(z.number()).min(3).max(4), z.string()]).optional().describe("Original studio backdrop color to un-premultiply from edges (default '#080B14')."),
+      clipping: z.number().optional().describe("Remove Color Matting clipping amount."),
+      chokeMatte: z.number().optional().describe("Simple Choker choke amount in px (default 0.75)."),
+      dropShadow: z.boolean().optional().describe("Also add a soft Drop Shadow for foreground separation."),
+      dropShadowOpacity: z.number().min(0).max(255).optional().describe("Drop Shadow opacity 0..255 (default 185)."),
+      dropShadowDistance: z.number().optional().describe("Drop Shadow distance in px (default 20)."),
+      dropShadowSoftness: z.number().optional().describe("Drop Shadow softness in px (default 34).")
+    },
+    async (args) => {
+      const res = await executeInAE({ fn: "clean_cutout_edges", args });
+      return formatToolResult(res);
+    }
+  );
+
+  server.tool(
     "list_available_effects",
     "Query app.effects installed in After Effects (with optional keyword/category filter) so you always use valid effect matchName strings.",
     {

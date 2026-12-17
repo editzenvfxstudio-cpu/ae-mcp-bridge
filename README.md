@@ -12,6 +12,9 @@ Production-ready **Model Context Protocol (MCP) Server** and **Adobe After Effec
 - **Non-blocking `capture_comp_frame`:** `saveFrameToPng` flushes asynchronously on After Effects' main UI/render thread, so ExtendScript returns immediately and the Node MCP server polls the PNG file until flushed and size-stable.
 - **Native Layer Styles (`apply_layer_style`):** Programmatically activate and configure native AE Layer Styles (`Bevel and Emboss`, `Stroke`, `Drop Shadow`, `Inner Shadow`, `Outer Glow`, `Inner Glow`, `Color Overlay`, `Gradient Overlay`, `Satin`) on any layer.
 - **Auto-reload `host.jsx`:** The CEP bridge automatically detects `host.jsx` file modification timestamps and reloads the ExtendScript engine without restarting After Effects.
+- **Multi-Pass 3D Typography (`create_3d_text`):** Builds an auto-sized precomp with stepped 3D extrusion depth, 4-stop `ADBE 4ColorGradient` fills, and native AE `Bevel and Emboss`, `Stroke`, `Drop Shadow`, and `Outer Glow`.
+- **Seamless Radial Glows (`create_radial_glow`):** Generates full-comp Solids with feathered elliptical masks to eliminate rectangular Shape Layer blur clipping.
+- **Cutout Halo Cleanup (`clean_cutout_edges`):** Applies `Remove Color Matting` + `Simple Choker` (with hex/array color normalization) to strip dark/bright edge fringes from segmented PNG cutouts.
 
 ## Quickstart (macOS)
 
