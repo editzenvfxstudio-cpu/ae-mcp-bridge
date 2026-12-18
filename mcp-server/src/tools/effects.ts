@@ -39,7 +39,7 @@ export function registerEffectTools(server: McpServer) {
 
   server.tool(
     "clean_cutout_edges",
-    "Remove studio background color fringes and edge halos from a PNG cutout layer using Remove Color Matting + Simple Choker + optional Drop Shadow.",
+    "Remove studio background color fringes and edge halos from a PNG cutout layer using Remove Color Matting + Simple Choker + optional Drop Shadow and directional Light-Wrap Rim Light.",
     {
       compId: z.number().int().positive().optional().describe("Composition ID. Defaults to active comp."),
       layerIndex: z.number().int().positive().optional().describe("1-based layer index."),
@@ -50,7 +50,13 @@ export function registerEffectTools(server: McpServer) {
       dropShadow: z.boolean().optional().describe("Also add a soft Drop Shadow for foreground separation."),
       dropShadowOpacity: z.number().min(0).max(255).optional().describe("Drop Shadow opacity 0..255 (default 185)."),
       dropShadowDistance: z.number().optional().describe("Drop Shadow distance in px (default 20)."),
-      dropShadowSoftness: z.number().optional().describe("Drop Shadow softness in px (default 34).")
+      dropShadowSoftness: z.number().optional().describe("Drop Shadow softness in px (default 34)."),
+      rimLightColor: z.union([z.array(z.number()).min(3).max(4), z.string()]).optional().describe("Optional directional Inner Shadow light-wrap color (Screen mode) to blend cutout edges into scene lighting."),
+      rimLightOpacity: z.number().min(0).max(100).optional().describe("Rim light opacity percentage (default 72)."),
+      rimLightAngle: z.number().optional().describe("Rim light angle in degrees (default 150)."),
+      rimLightDistance: z.number().optional().describe("Rim light inward reach in px (default 10)."),
+      rimLightSize: z.number().min(0).optional().describe("Rim light softness/blur size in px (default 22)."),
+      rimLightChoke: z.number().min(0).max(100).optional().describe("Rim light choke percentage (default 15).")
     },
     async (args) => {
       const res = await executeInAE({ fn: "clean_cutout_edges", args });
