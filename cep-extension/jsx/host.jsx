@@ -264,7 +264,7 @@ function AEMCP_resolveProperty(layer, propertyPath) {
     };
 
     for (i = 0; i < parts.length; i++) {
-        var seg = AEMCP_trim(parts[i]);
+        var seg = AEMCP_trim(parts[i]).replace(/^["']+|["']+$/g, "");
         if (!seg) { continue; }
         var found = null;
 
@@ -763,6 +763,18 @@ function AEMCP_create_layer(args) {
     };
 }
 
+var AEMCP_LAYER_STYLE_CMD_IDS = {
+    "Drop Shadow": 9000,
+    "Inner Shadow": 9001,
+    "Outer Glow": 9002,
+    "Inner Glow": 9003,
+    "Bevel and Emboss": 9004,
+    "Satin": 9005,
+    "Color Overlay": 9006,
+    "Gradient Overlay": 9007,
+    "Stroke": 9008
+};
+
 function AEMCP_applyStyleCmd(comp, layer, menuName, matchName) {
     var ls = layer.property("ADBE Layer Styles");
     if (!ls) { return null; }
@@ -778,8 +790,14 @@ function AEMCP_applyStyleCmd(comp, layer, menuName, matchName) {
             }
         }
         layer.selected = true;
-        comp.openInViewer();
+        var viewer = comp.openInViewer();
+        if (viewer && typeof viewer.setActive === "function") {
+            viewer.setActive();
+        }
         var cmdId = app.findMenuCommandId(menuName);
+        if (!cmdId && AEMCP_LAYER_STYLE_CMD_IDS[menuName]) {
+            cmdId = AEMCP_LAYER_STYLE_CMD_IDS[menuName];
+        }
         if (!cmdId) {
             layer.selected = false;
             for (i = 0; i < prevSelected.length; i++) {
@@ -793,6 +811,9 @@ function AEMCP_applyStyleCmd(comp, layer, menuName, matchName) {
             comp.layer(prevSelected[i]).selected = true;
         }
         styleGroup = ls.property(matchName);
+        if (!styleGroup || !styleGroup.enabled) {
+            throw new Error("Layer Style '" + menuName + "' did not activate via command " + cmdId + ".");
+        }
     }
     return styleGroup;
 }
@@ -887,6 +908,21 @@ function AEMCP_create_3d_text(args) {
     gFx.property("ADBE 4ColorGradient-0009").setValue(18);
     gradSolid.setTrackMatte(matteTxt, TrackMatteType.ALPHA);
 
+    // 2b. Add a crisp front contour outline behind the gradient face so bright faces separate cleanly
+    if (strokeSize > 0) {
+        var frontOutline = matteTxt.duplicate();
+        frontOutline.name = "Front_Outline_Stroke";
+        frontOutline.enabled = true;
+        var foDoc = frontOutline.property("Source Text").value;
+        foDoc.fillColor = [strokeColor[0], strokeColor[1], strokeColor[2]];
+        foDoc.strokeColor = [strokeColor[0], strokeColor[1], strokeColor[2]];
+        foDoc.strokeWidth = Math.max(2, strokeSize * 1.35);
+        foDoc.applyStroke = true;
+        foDoc.strokeOverFill = false;
+        frontOutline.property("Source Text").setValue(foDoc);
+        frontOutline.moveAfter(matteTxt);
+    }
+
     // 3. Build stepped 3D extrusion stack behind the face inside the precomp
     var stepIdx;
     for (stepIdx = 1; stepIdx <= extrudeDepth; stepIdx++) {
@@ -907,7 +943,7 @@ function AEMCP_create_3d_text(args) {
         ex.moveToEnd();
     }
 
-    // 4. Add precomp into target comp and apply Layer Styles (Bevel, Stroke, Drop Shadow, Optional Outer Glow)
+    // 4. Add precomp into target comp and apply Layer Styles (with effect fallbacks if menu commands are blocked)
     var mainLayer = comp.layers.add(pc);
     mainLayer.name = layerName;
     if (args.position && AEMCP_isArray(args.position)) {
@@ -922,51 +958,101 @@ function AEMCP_create_3d_text(args) {
         mainLayer.property("Scale").setValue(args.scale);
     }
 
-    var bev = AEMCP_applyStyleCmd(comp, mainLayer, "Bevel and Emboss", "bevelEmboss/enabled");
-    if (bev) {
-        var techMap = { "smooth": 1, "chiselhard": 2, "chiselsoft": 3 };
-        var techKey = String(args.bevelTechnique || "chiselhard").toLowerCase().replace(/[\s_-]+/g, "");
-        bev.property("bevelEmboss/bevelStyle").setValue(2); // Inner Bevel
-        bev.property("bevelEmboss/bevelTechnique").setValue(techMap[techKey] || 2);
-        bev.property("bevelEmboss/strengthRatio").setValue(args.bevelDepth !== undefined ? Number(args.bevelDepth) : 230);
-        bev.property("bevelEmboss/blur").setValue(args.bevelSize !== undefined ? Number(args.bevelSize) : 10);
-        bev.property("bevelEmboss/softness").setValue(1);
-        bev.property("bevelEmboss/localLightingAngle").setValue(120);
-        bev.property("bevelEmboss/localLightingAltitude").setValue(45);
-        bev.property("bevelEmboss/highlightOpacity").setValue(92);
-        bev.property("bevelEmboss/shadowOpacity").setValue(65);
+    var compViewer = comp.openInViewer();
+    if (compViewer && typeof compViewer.setActive === "function") {
+        compViewer.setActive();
+    }
+
+    var stylesApplied = [];
+    var fallbackEffects = [];
+    var ep = mainLayer.property("ADBE Effect Parade");
+
+    try {
+        var bev = AEMCP_applyStyleCmd(comp, mainLayer, "Bevel and Emboss", "bevelEmboss/enabled");
+        if (bev) {
+            var techMap = { "smooth": 1, "chiselhard": 2, "chiselsoft": 3 };
+            var techKey = String(args.bevelTechnique || "chiselhard").toLowerCase().replace(/[\s_-]+/g, "");
+            bev.property("bevelEmboss/bevelStyle").setValue(2); // Inner Bevel
+            bev.property("bevelEmboss/bevelTechnique").setValue(techMap[techKey] || 2);
+            bev.property("bevelEmboss/strengthRatio").setValue(args.bevelDepth !== undefined ? Number(args.bevelDepth) : 230);
+            bev.property("bevelEmboss/blur").setValue(args.bevelSize !== undefined ? Number(args.bevelSize) : 10);
+            bev.property("bevelEmboss/softness").setValue(1);
+            bev.property("bevelEmboss/localLightingAngle").setValue(120);
+            bev.property("bevelEmboss/localLightingAltitude").setValue(45);
+            bev.property("bevelEmboss/highlightOpacity").setValue(92);
+            bev.property("bevelEmboss/shadowOpacity").setValue(65);
+            stylesApplied.push("Bevel and Emboss");
+        }
+    } catch (eBev) {
+        if (ep && ep.canAddProperty("ADBE Bevel Alpha")) {
+            var bFx = ep.addProperty("ADBE Bevel Alpha");
+            bFx.property(1).setValue(args.bevelSize !== undefined ? Math.max(2, Number(args.bevelSize) * 0.5) : 4.5);
+            bFx.property(2).setValue(-45);
+            bFx.property(4).setValue(0.85);
+            fallbackEffects.push("ADBE Bevel Alpha");
+        }
     }
 
     if (strokeSize > 0) {
-        var stk = AEMCP_applyStyleCmd(comp, mainLayer, "Stroke", "frameFX/enabled");
-        if (stk) {
-            stk.property("frameFX/color").setValue(strokeColor);
-            stk.property("frameFX/size").setValue(strokeSize);
-            stk.property("frameFX/opacity").setValue(100);
-            stk.property("frameFX/style").setValue(2); // Outside
+        try {
+            var stk = AEMCP_applyStyleCmd(comp, mainLayer, "Stroke", "frameFX/enabled");
+            if (stk) {
+                stk.property("frameFX/color").setValue(strokeColor);
+                stk.property("frameFX/size").setValue(strokeSize);
+                stk.property("frameFX/opacity").setValue(100);
+                stk.property("frameFX/style").setValue(2); // Outside
+                stylesApplied.push("Stroke");
+            }
+        } catch (eStk) {
+            // Front_Outline_Stroke inside the precomp already provides crisp outer contours
         }
     }
 
     var dsOpacity = (args.dropShadowOpacity !== undefined) ? Number(args.dropShadowOpacity) : 90;
     if (dsOpacity > 0) {
-        var ds = AEMCP_applyStyleCmd(comp, mainLayer, "Drop Shadow", "dropShadow/enabled");
-        if (ds) {
-            ds.property("dropShadow/color").setValue([0, 0, 0, 1]);
-            ds.property("dropShadow/opacity").setValue(dsOpacity);
-            ds.property("dropShadow/localLightingAngle").setValue(125);
-            ds.property("dropShadow/distance").setValue(args.dropShadowDistance !== undefined ? Number(args.dropShadowDistance) : 18);
-            ds.property("dropShadow/chokeMatte").setValue(22);
-            ds.property("dropShadow/blur").setValue(args.dropShadowSize !== undefined ? Number(args.dropShadowSize) : 24);
+        try {
+            var ds = AEMCP_applyStyleCmd(comp, mainLayer, "Drop Shadow", "dropShadow/enabled");
+            if (ds) {
+                ds.property("dropShadow/color").setValue([0, 0, 0, 1]);
+                ds.property("dropShadow/opacity").setValue(dsOpacity);
+                ds.property("dropShadow/localLightingAngle").setValue(125);
+                ds.property("dropShadow/distance").setValue(args.dropShadowDistance !== undefined ? Number(args.dropShadowDistance) : 18);
+                ds.property("dropShadow/chokeMatte").setValue(22);
+                ds.property("dropShadow/blur").setValue(args.dropShadowSize !== undefined ? Number(args.dropShadowSize) : 24);
+                stylesApplied.push("Drop Shadow");
+            }
+        } catch (eDs) {
+            if (ep && ep.canAddProperty("ADBE Drop Shadow")) {
+                var dsFx = ep.addProperty("ADBE Drop Shadow");
+                dsFx.property(1).setValue([0, 0, 0, 1]);
+                dsFx.property(2).setValue(Math.round(dsOpacity * 2.55));
+                dsFx.property(3).setValue(135);
+                dsFx.property(4).setValue(args.dropShadowDistance !== undefined ? Number(args.dropShadowDistance) : 18);
+                dsFx.property(5).setValue(args.dropShadowSize !== undefined ? Number(args.dropShadowSize) : 24);
+                fallbackEffects.push("ADBE Drop Shadow");
+            }
         }
     }
 
     if (args.outerGlowColor) {
-        var og = AEMCP_applyStyleCmd(comp, mainLayer, "Outer Glow", "outerGlow/enabled");
-        if (og) {
-            og.property("outerGlow/color").setValue(AEMCP_ensureRGBA(args.outerGlowColor));
-            og.property("outerGlow/opacity").setValue(args.outerGlowOpacity !== undefined ? Number(args.outerGlowOpacity) : 55);
-            og.property("outerGlow/blur").setValue(args.outerGlowSize !== undefined ? Number(args.outerGlowSize) : 28);
-            og.property("outerGlow/chokeMatte").setValue(10);
+        try {
+            var og = AEMCP_applyStyleCmd(comp, mainLayer, "Outer Glow", "outerGlow/enabled");
+            if (og) {
+                og.property("outerGlow/color").setValue(AEMCP_ensureRGBA(args.outerGlowColor));
+                og.property("outerGlow/opacity").setValue(args.outerGlowOpacity !== undefined ? Number(args.outerGlowOpacity) : 55);
+                og.property("outerGlow/blur").setValue(args.outerGlowSize !== undefined ? Number(args.outerGlowSize) : 28);
+                og.property("outerGlow/chokeMatte").setValue(10);
+                stylesApplied.push("Outer Glow");
+            }
+        } catch (eOg) {
+            if (ep && ep.canAddProperty("ADBE Glo2")) {
+                var glFx = ep.addProperty("ADBE Glo2");
+                glFx.property(1).setValue(2);
+                glFx.property(2).setValue(70);
+                glFx.property(3).setValue(args.outerGlowSize !== undefined ? Number(args.outerGlowSize) : 28);
+                glFx.property(4).setValue(args.outerGlowOpacity !== undefined ? Number(args.outerGlowOpacity) / 100 : 0.45);
+                fallbackEffects.push("ADBE Glo2");
+            }
         }
     }
 
@@ -974,7 +1060,9 @@ function AEMCP_create_3d_text(args) {
         ok: true,
         compId: comp.id,
         precomp: { id: pc.id, name: pc.name, width: pcW, height: pcH },
-        layer: { index: mainLayer.index, name: mainLayer.name, extrudeDepth: extrudeDepth }
+        layer: { index: mainLayer.index, name: mainLayer.name, extrudeDepth: extrudeDepth },
+        layerStylesApplied: stylesApplied,
+        fallbackEffectsApplied: fallbackEffects
     };
 }
 
@@ -1310,38 +1398,9 @@ function AEMCP_apply_layer_style(args) {
         throw new Error("Unknown Layer Style '" + rawStyle + "'. Supported: Drop Shadow, Inner Shadow, Outer Glow, Inner Glow, Bevel and Emboss, Satin, Color Overlay, Gradient Overlay, Stroke.");
     }
 
-    var styleGroup = ls.property(spec.match);
+    var styleGroup = AEMCP_applyStyleCmd(comp, layer, spec.menu, spec.match);
     if (!styleGroup) {
         throw new Error("Layer Style group '" + spec.match + "' not found on '" + layer.name + "'.");
-    }
-
-    // Activate via menu command on the single selected layer if not already enabled
-    if (!styleGroup.enabled) {
-        var prevSelected = [];
-        var i;
-        for (i = 1; i <= comp.numLayers; i++) {
-            if (comp.layer(i).selected) {
-                prevSelected.push(i);
-                comp.layer(i).selected = false;
-            }
-        }
-        layer.selected = true;
-        comp.openInViewer();
-
-        var cmdId = app.findMenuCommandId(spec.menu);
-        if (!cmdId) {
-            for (i = 0; i < prevSelected.length; i++) {
-                comp.layer(prevSelected[i]).selected = true;
-            }
-            throw new Error("Menu command not found for Layer Style '" + spec.menu + "'.");
-        }
-        app.executeCommand(cmdId);
-
-        layer.selected = false;
-        for (i = 0; i < prevSelected.length; i++) {
-            comp.layer(prevSelected[i]).selected = true;
-        }
-        styleGroup = ls.property(spec.match);
     }
 
     if (args.enabled !== undefined && styleGroup.canSetEnabled) {
