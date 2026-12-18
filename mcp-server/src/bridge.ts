@@ -59,36 +59,44 @@ async function postBridgeExecute(
   }
 }
 
+let bridgeQueue: Promise<unknown> = Promise.resolve();
+
 /**
  * Sends a structured command or raw ES3 ExtendScript to the After Effects CEP HTTP bridge.
- * Automatically reloads host.jsx once if a cached CEP panel reports an unknown function.
+ * Serializes concurrent calls in-process and reloads host.jsx once if a cached CEP panel reports an unknown function.
  */
 export async function executeInAE(
   payload: { fn: string; args?: Record<string, unknown> } | { rawScript: string; undoLabel?: string },
   timeoutMs = DEFAULT_TIMEOUT_MS
 ): Promise<BridgeResponse> {
-  const data = await postBridgeExecute(payload, timeoutMs);
+  const run = async (): Promise<BridgeResponse> => {
+    const data = await postBridgeExecute(payload, timeoutMs);
 
-  if (
-    !data.ok &&
-    "fn" in payload &&
-    typeof data.error === "string" &&
-    data.error.includes("Unknown ExtendScript function") &&
-    fs.existsSync(HOST_JSX_PATH)
-  ) {
-    const reloadRes = await postBridgeExecute(
-      {
-        rawScript: `$.evalFile(${JSON.stringify(HOST_JSX_PATH)}); return true;`,
-        undoLabel: "Reload AE MCP Bridge host.jsx"
-      },
-      timeoutMs
-    );
-    if (reloadRes.ok) {
-      return await postBridgeExecute(payload, timeoutMs);
+    if (
+      !data.ok &&
+      "fn" in payload &&
+      typeof data.error === "string" &&
+      data.error.includes("Unknown ExtendScript function") &&
+      fs.existsSync(HOST_JSX_PATH)
+    ) {
+      const reloadRes = await postBridgeExecute(
+        {
+          rawScript: `$.evalFile(${JSON.stringify(HOST_JSX_PATH)}); return true;`,
+          undoLabel: "Reload AE MCP Bridge host.jsx"
+        },
+        timeoutMs
+      );
+      if (reloadRes.ok) {
+        return await postBridgeExecute(payload, timeoutMs);
+      }
     }
-  }
 
-  return data;
+    return data;
+  };
+
+  const task = bridgeQueue.then(run, run);
+  bridgeQueue = task.catch(() => {});
+  return task;
 }
 
 export function formatToolResult(data: BridgeResponse) {
