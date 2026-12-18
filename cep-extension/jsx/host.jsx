@@ -781,36 +781,40 @@ function AEMCP_applyStyleCmd(comp, layer, menuName, matchName) {
     var styleGroup = ls.property(matchName);
     if (!styleGroup) { return null; }
     if (!styleGroup.enabled) {
+        var cmdId = AEMCP_LAYER_STYLE_CMD_IDS[menuName] || app.findMenuCommandId(menuName);
+        if (!cmdId) {
+            throw new Error("Menu command not found for Layer Style '" + menuName + "'.");
+        }
         var prevSelected = [];
         var i;
         for (i = 1; i <= comp.numLayers; i++) {
             if (comp.layer(i).selected) {
                 prevSelected.push(i);
+            }
+        }
+        var attempt;
+        for (attempt = 0; attempt < 2; attempt++) {
+            var viewer = comp.openInViewer();
+            if (viewer && typeof viewer.setActive === "function") {
+                viewer.setActive();
+            }
+            for (i = 1; i <= comp.numLayers; i++) {
                 comp.layer(i).selected = false;
             }
-        }
-        layer.selected = true;
-        var viewer = comp.openInViewer();
-        if (viewer && typeof viewer.setActive === "function") {
-            viewer.setActive();
-        }
-        var cmdId = app.findMenuCommandId(menuName);
-        if (!cmdId && AEMCP_LAYER_STYLE_CMD_IDS[menuName]) {
-            cmdId = AEMCP_LAYER_STYLE_CMD_IDS[menuName];
-        }
-        if (!cmdId) {
-            layer.selected = false;
-            for (i = 0; i < prevSelected.length; i++) {
-                comp.layer(prevSelected[i]).selected = true;
+            layer.selected = true;
+            app.executeCommand(cmdId);
+            styleGroup = ls.property(matchName);
+            if (styleGroup && styleGroup.enabled) {
+                break;
             }
-            throw new Error("Menu command not found for Layer Style '" + menuName + "'.");
+            if (attempt === 0) {
+                $.sleep(50);
+            }
         }
-        app.executeCommand(cmdId);
         layer.selected = false;
         for (i = 0; i < prevSelected.length; i++) {
             comp.layer(prevSelected[i]).selected = true;
         }
-        styleGroup = ls.property(matchName);
         if (!styleGroup || !styleGroup.enabled) {
             throw new Error("Layer Style '" + menuName + "' did not activate via command " + cmdId + ".");
         }
@@ -1411,6 +1415,8 @@ function AEMCP_apply_layer_style(args) {
         "outside": 2, "center": 1, "inside": 3,
         "outerbevel": 1, "innerbevel": 2, "emboss": 3, "pillowemboss": 4, "strokeemboss": 5,
         "smooth": 1, "chiselhard": 2, "chiselsoft": 3,
+        "softer": 1, "precise": 2,
+        "normal": 1, "multiply": 5, "screen": 11,
         "up": 1, "down": 2
     };
 
@@ -1479,6 +1485,21 @@ function AEMCP_clean_cutout_edges(args) {
         ds.property("Distance").setValue(args.dropShadowDistance !== undefined ? Number(args.dropShadowDistance) : 20);
         ds.property("Softness").setValue(args.dropShadowSoftness !== undefined ? Number(args.dropShadowSoftness) : 34);
         applied.push({ effect: "Drop Shadow" });
+    }
+
+    if (args.rimLightColor) {
+        var rimColor = AEMCP_ensureRGBA(args.rimLightColor);
+        var rim = AEMCP_applyStyleCmd(comp, layer, "Inner Shadow", "innerShadow/enabled");
+        if (rim) {
+            rim.property("innerShadow/mode2").setValue(11); // Screen
+            rim.property("innerShadow/color").setValue(rimColor);
+            rim.property("innerShadow/opacity").setValue(args.rimLightOpacity !== undefined ? Number(args.rimLightOpacity) : 72);
+            rim.property("innerShadow/localLightingAngle").setValue(args.rimLightAngle !== undefined ? Number(args.rimLightAngle) : 150);
+            rim.property("innerShadow/distance").setValue(args.rimLightDistance !== undefined ? Number(args.rimLightDistance) : 10);
+            rim.property("innerShadow/chokeMatte").setValue(args.rimLightChoke !== undefined ? Number(args.rimLightChoke) : 15);
+            rim.property("innerShadow/blur").setValue(args.rimLightSize !== undefined ? Number(args.rimLightSize) : 22);
+            applied.push({ style: "Inner Shadow (Rim Light)", color: rimColor });
+        }
     }
 
     return {
